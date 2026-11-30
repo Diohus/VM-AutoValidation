@@ -636,6 +636,38 @@ function renderTry() {
 }
 
 // ---------------- dataset structure and descriptive dashboard ----------------
+const DATA_COLORS = ['#2563eb', '#06b6d4', '#7c3aed', '#f97316', '#10b981', '#e11d48', '#eab308', '#0f766e', '#a855f7', '#db2777', '#64748b'];
+function donutWidget(title, items, total, centerLabel = 'tổng') {
+  const size = 180, cx = 82, cy = 82, radius = 58, circumference = 2 * Math.PI * radius;
+  let offset = 0;
+  const rings = items.filter(x => x.value > 0).map(x => {
+    const length = circumference * x.value / (total || 1);
+    const circle = `<circle cx="${cx}" cy="${cy}" r="${radius}" fill="none" stroke="${x.color}" stroke-width="22" stroke-dasharray="${length} ${circumference - length}" stroke-dashoffset="${-offset}"/>`;
+    offset += length;
+    return circle;
+  }).join('');
+  const legend = items.map(x => `<li><i style="--viz-accent:${x.color}"></i><span>${esc(x.label)}</span><b>${Number(x.value).toLocaleString('vi-VN')}<small>${pct(total ? x.value / total : 0)}</small></b></li>`).join('');
+  return `<section class="viz-card"><h3>${esc(title)}</h3><div class="donut-layout"><svg class="donut" viewBox="0 0 ${size} ${size}" role="img" aria-label="${esc(title)}: ${Number(total).toLocaleString('vi-VN')} tổng cộng"><g transform="rotate(-90 ${cx} ${cy})"><circle cx="${cx}" cy="${cy}" r="${radius}" fill="none" stroke="#e8eef4" stroke-width="22"/>${rings}</g><text x="${cx}" y="${cy - 1}" class="donut-total">${Number(total).toLocaleString('vi-VN')}</text><text x="${cx}" y="${cy + 17}" class="donut-caption">${esc(centerLabel)}</text></svg><ul class="donut-legend">${legend}</ul></div></section>`;
+}
+function countBarWidget(title, rows, note = '') {
+  const max = Math.max(1, ...rows.map(x => x.value)), W = 680, left = 152, right = 76, rowH = 32, top = 8, H = top + rows.length * rowH + 8;
+  const bars = rows.map((r, i) => {
+    const y = top + i * rowH, width = (W - left - right) * r.value / max;
+    return `<text class="bar-label" x="${left - 10}" y="${y + 17}" text-anchor="end">${esc(r.label.length > 22 ? r.label.slice(0, 21) + '…' : r.label)}</text><rect x="${left}" y="${y + 4}" width="${width}" height="20" rx="6" fill="${r.color}"/><text class="bar-count" x="${Math.min(W - right + 6, left + width + 8)}" y="${y + 19}">${Number(r.value).toLocaleString('vi-VN')}</text>`;
+  }).join('');
+  return `<section class="viz-card"><h3>${esc(title)}</h3>${note ? `<p class="muted small">${esc(note)}</p>` : ''}<svg class="count-bars" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(title)}">${bars}</svg></section>`;
+}
+function stackedWidget(title, items, total) {
+  let offset = 0;
+  const segments = items.map(item => {
+    const width = total ? item.value / total * 100 : 0;
+    const segment = `<rect x="${offset}%" y="0" width="${width}%" height="28" fill="${item.color}"><title>${esc(item.label)}: ${Number(item.value).toLocaleString('vi-VN')} (${pct(width / 100)})</title></rect>`;
+    offset += width;
+    return segment;
+  }).join('');
+  const legend = items.map(item => `<li><i style="--viz-accent:${item.color}"></i><span>${esc(item.label)}</span><b>${Number(item.value).toLocaleString('vi-VN')} · ${pct(total ? item.value / total : 0)}</b></li>`).join('');
+  return `<section class="viz-card"><h3>${esc(title)}</h3><svg class="stacked-bar" viewBox="0 0 100 28" preserveAspectRatio="none" role="img" aria-label="${esc(title)}"><rect width="100" height="28" rx="8" fill="#e8eef4"/>${segments}</svg><ul class="donut-legend split-legend">${legend}</ul></section>`;
+}
 async function renderData() {
   const v = $('#view-data');
   try {
@@ -649,34 +681,34 @@ async function renderData() {
     const cards = [
       ['Người bệnh giả lập', total.subjects], ['Phiếu xét nghiệm', total.reports],
       ['Dòng kết quả', total.results], ['Bản ghi QC', total.qcRecords]
-    ].map(([label, value]) => `<div class="stat"><span>${label}</span><strong>${n(value)}</strong></div>`).join('');
+    ].map(([label, value], i) => `<article class="data-kpi" style="--viz-accent:${DATA_COLORS[i]}"><span>${label}</span><strong>${n(value)}</strong><small>${['mã người bệnh giả', 'phiếu qua 3 panel', 'phép đo theo dạng dài', 'lượt QC mô phỏng'][i]}</small></article>`).join('');
+    const panelChart = donutWidget('Cơ cấu phiếu theo panel', d.panels.map((p, i) => ({ label: p.code, value: p.reports, color: DATA_COLORS[i] })), total.reports, 'phiếu');
+    const statusColors = { RESULTED: '#10b981', PENDING: '#eab308', FAILED: '#e11d48', TRANSMISSION_ERROR: '#f97316' };
+    const statusChart = donutWidget('Trạng thái kết quả', Object.entries(d.resultStatuses).map(([key, value]) => ({ label: statusName[key] ?? key, value, color: statusColors[key] ?? '#64748b' })), total.results, 'dòng');
+    const splitChart = stackedWidget('Phân chia tập dữ liệu', Object.entries(d.reportSplits).map(([key, value], i) => ({ label: splitName[key] ?? key, value, color: DATA_COLORS[i] })), total.reports);
+    const errorRows = Object.entries(d.sampleErrors).sort((a, b) => b[1] - a[1]).map(([key, value], i) => ({ label: errorName[key] ?? key, value, color: DATA_COLORS[(i + 3) % DATA_COLORS.length] }));
+    const errorChart = countBarWidget('Nhãn lỗi trên phiếu', errorRows, 'Các nhãn được cài trong dữ liệu mô phỏng; một phiếu có thể mang nhiều nhãn.');
+    const qcChart = donutWidget('Trạng thái QC', Object.entries(d.qcStatuses).map(([key, value]) => ({ label: key === 'PASS' ? 'Đạt' : key === 'FAIL' ? 'Không đạt' : key, value, color: key === 'PASS' ? '#10b981' : '#e11d48' })), total.qcRecords, 'lượt QC');
+    const issueRows = Object.entries(d.dataIssues).map(([key, value], i) => ({ label: key, value, color: DATA_COLORS[(i + 5) % DATA_COLORS.length] }));
+    const issueChart = countBarWidget('Vấn đề dữ liệu giả lập', issueRows);
+    const chemRows = d.analytes.filter(a => a.discipline === 'CHEM').map((a, i) => ({ label: `${a.code} · ${a.name}`, value: a.rows, color: DATA_COLORS[i % DATA_COLORS.length] }));
+    const hemeRows = d.analytes.filter(a => a.discipline === 'HEME').map((a, i) => ({ label: `${a.code} · ${a.name}`, value: a.rows, color: DATA_COLORS[(i + 4) % DATA_COLORS.length] }));
+    const analyteCharts = `<div class="grid-2">${countBarWidget('Lượt ghi theo chỉ số · Hóa sinh', chemRows)}${countBarWidget('Lượt ghi theo chỉ số · CBC', hemeRows)}</div>`;
     const panelRows = d.panels.map(p => `<tr><td><b>${esc(p.name)}</b><div class="muted small mono">${esc(p.code)} · ${p.discipline === 'CHEM' ? 'Hóa sinh' : 'Huyết học'}</div></td><td class="num">${n(p.reports)}</td><td class="num">${n(p.resultRows)}</td><td class="num">${p.tests.length}</td><td>${esc(p.specimen)}</td><td class="small">${p.tests.map(t => `<span class="mono">${esc(t)}</span>`).join(', ')}</td></tr>`).join('');
     const analyteRows = d.analytes.map(a => `<tr><td class="mono">${esc(a.code)}</td><td>${esc(a.name)}${a.derived ? ' <span class="tag">chỉ số tính</span>' : ''}</td><td>${a.discipline === 'CHEM' ? 'Hóa sinh' : 'Huyết học'}</td><td>${esc(a.unit ?? '—')}</td><td>${esc(a.instrument ?? '—')}</td><td>${a.reference ? `Nam ${esc(a.reference.M?.[0] ?? '—')}–${esc(a.reference.M?.[1] ?? '—')} · Nữ ${esc(a.reference.F?.[0] ?? '—')}–${esc(a.reference.F?.[1] ?? '—')}` : '—'}</td><td class="num">${n(a.rows)}</td><td class="num">${n(a.resulted)} <span class="muted">(${share(a.resulted, a.rows)})</span></td></tr>`).join('');
     const rowTable = (obj, label, totalRows) => Object.entries(obj).map(([key, value]) => `<tr><td>${esc(label(key))}</td><td class="num">${n(value)}</td><td class="num">${share(value, totalRows)}</td></tr>`).join('');
+    const detailTables = `${fold('Bảng chi tiết: panel và danh mục chỉ số', `<div class="tablewrap"><table class="results"><thead><tr><th>Panel</th><th class="num">Số phiếu</th><th class="num">Dòng kết quả</th><th class="num">Chỉ số/panel</th><th>Mẫu</th><th>Các chỉ số trong panel</th></tr></thead><tbody>${panelRows}</tbody></table></div><h4 class="sub-h">Danh mục 23 chỉ số</h4><div class="tablewrap"><table class="results"><thead><tr><th>Mã</th><th>Chỉ số</th><th>Nhóm</th><th>Đơn vị</th><th>Máy mô phỏng</th><th>Khoảng tham chiếu minh họa</th><th class="num">Số dòng</th><th class="num">Có kết quả</th></tr></thead><tbody>${analyteRows}</tbody></table></div>`, { count: `${d.analytes.length} chỉ số`})}
+      ${fold('Bảng chi tiết: tập dữ liệu và trạng thái kết quả', `<div class="grid-2"><div class="tablewrap"><table class="results"><thead><tr><th>Tập</th><th class="num">Số phiếu</th><th class="num">Tỷ trọng</th></tr></thead><tbody>${rowTable(d.reportSplits, k => splitName[k] ?? k, total.reports)}</tbody></table></div><div class="tablewrap"><table class="results"><thead><tr><th>Trạng thái</th><th class="num">Số dòng</th><th class="num">Tỷ trọng</th></tr></thead><tbody>${rowTable(d.resultStatuses, k => statusName[k] ?? k, total.results)}</tbody></table></div></div><p class="muted small">Train/validation/test chia theo người bệnh; “Kịch bản demo” là ca dựng sẵn, không dùng để đánh giá mô hình.</p>`)}
+      ${fold('Bảng chi tiết: nhãn lỗi, QC và chất lượng dữ liệu', `<div class="grid-2"><div class="tablewrap"><table class="results"><thead><tr><th>Loại lỗi</th><th class="num">Số phiếu gắn nhãn</th></tr></thead><tbody>${Object.entries(d.sampleErrors).sort((a,b) => b[1]-a[1]).map(([k,x]) => `<tr><td>${esc(errorName[k] ?? k)}</td><td class="num">${n(x)}</td></tr>`).join('')}</tbody></table></div><div class="tablewrap"><table class="results"><thead><tr><th>Thống kê</th><th class="num">Số bản ghi</th></tr></thead><tbody>${Object.entries(d.dataIssues).map(([k,x]) => `<tr><td>Lỗi dữ liệu: ${esc(k)}</td><td class="num">${n(x)}</td></tr>`).join('')}${Object.entries(d.qcStatuses).map(([k,x]) => `<tr><td>QC ${k === 'PASS' ? 'đạt' : k === 'FAIL' ? 'không đạt' : esc(k)}</td><td class="num">${n(x)}</td></tr>`).join('')}<tr><td>Phiếu có giá trị tới hạn</td><td class="num">${n(total.criticalValueReports)}</td></tr><tr><td>Phiếu có lỗi mẫu</td><td class="num">${n(total.reportsWithSampleError)}</td></tr><tr><td>Phiếu có lỗi dữ liệu</td><td class="num">${n(total.reportsWithDataIssue)}</td></tr></tbody></table></div></div>`, { count: 'đếm tổng hợp' })}`;
     v.innerHTML = `
       <div class="notice"><b>${esc(d.disclaimer)}</b><br>Thống kê từ bộ demo cục bộ, seed ${esc(d.seed)}; ngày dữ liệu ${esc(d.today)}. Đây là dữ liệu tổng hợp, không phải dữ liệu LIS hay người bệnh thật. <span class="muted">Tạo lúc ${esc(d.generatedAt ?? '—')}.</span></div>
-      <div class="stats static">${cards}</div>
+      <div class="data-kpis">${cards}</div>
       <div class="row-end"><a class="btn" href="/api/data/results-long.csv" download>Tải CSV kết quả dạng dài</a><span class="muted small">Tài liệu chi tiết: <span class="mono">docs/DATA_DICTIONARY_VI.md</span></span></div>
-      <h3 class="section-h">Quy mô theo nhóm phiếu</h3>
-      <p class="muted small">Mỗi phiếu chứa một panel; số dòng kết quả bằng tổng các phép đo ghi trong phiếu đó.</p>
-      <div class="tablewrap"><table class="results"><thead><tr><th>Panel</th><th class="num">Số phiếu</th><th class="num">Dòng kết quả</th><th class="num">Chỉ số/panel</th><th>Mẫu</th><th>Các chỉ số trong panel</th></tr></thead><tbody>${panelRows}</tbody></table></div>
-      <h3 class="section-h">Danh mục 23 chỉ số xét nghiệm</h3>
-      <p class="muted small">Khoảng tham chiếu trong catalog chỉ để mô phỏng; chưa được khoa phê duyệt. “Số dòng” tính cả kết quả thiếu/lỗi truyền; “có kết quả” chỉ tính trạng thái RESULTED.</p>
-      <div class="tablewrap"><table class="results"><thead><tr><th>Mã</th><th>Chỉ số</th><th>Nhóm</th><th>Đơn vị</th><th>Máy mô phỏng</th><th>Khoảng tham chiếu minh họa</th><th class="num">Số dòng</th><th class="num">Có kết quả</th></tr></thead><tbody>${analyteRows}</tbody></table></div>
-      <div class="grid-2">
-        <section><h3 class="section-h">Tập dữ liệu theo mục đích</h3><div class="tablewrap"><table class="results"><thead><tr><th>Tập</th><th class="num">Số phiếu</th><th class="num">Tỷ trọng</th></tr></thead><tbody>${rowTable(d.reportSplits, k => splitName[k] ?? k, total.reports)}</tbody></table></div><p class="muted small">Train/validation/test chia theo người bệnh; “Kịch bản demo” là ca dựng sẵn, không dùng để đánh giá mô hình.</p></section>
-        <section><h3 class="section-h">Trạng thái dòng kết quả</h3><div class="tablewrap"><table class="results"><thead><tr><th>Trạng thái</th><th class="num">Số dòng</th><th class="num">Tỷ trọng</th></tr></thead><tbody>${rowTable(d.resultStatuses, k => statusName[k] ?? k, total.results)}</tbody></table></div></section>
-      </div>
-      <div class="grid-2">
-        <section><h3 class="section-h">Nhãn lỗi mẫu</h3><div class="tablewrap"><table class="results"><thead><tr><th>Loại lỗi</th><th class="num">Số phiếu gắn nhãn</th></tr></thead><tbody>${Object.entries(d.sampleErrors).sort((a,b) => b[1]-a[1]).map(([k,x]) => `<tr><td>${esc(errorName[k] ?? k)}</td><td class="num">${n(x)}</td></tr>`).join('') || '<tr><td colspan="2">Không có lỗi được gắn nhãn</td></tr>'}</tbody></table></div><p class="muted small">Một phiếu có thể có nhiều nhãn lỗi; các dòng không nhất thiết cộng thành tổng số phiếu lỗi.</p></section>
-        <section><h3 class="section-h">Chất lượng dữ liệu và QC</h3><div class="tablewrap"><table class="results"><thead><tr><th>Thống kê</th><th class="num">Số bản ghi</th></tr></thead><tbody>
-          ${Object.entries(d.dataIssues).map(([k,x]) => `<tr><td>Lỗi dữ liệu: ${esc(k)}</td><td class="num">${n(x)}</td></tr>`).join('')}
-          ${Object.entries(d.qcStatuses).map(([k,x]) => `<tr><td>QC ${k === 'PASS' ? 'đạt' : k === 'FAIL' ? 'không đạt' : esc(k)}</td><td class="num">${n(x)}</td></tr>`).join('')}
-          <tr><td>Phiếu có giá trị tới hạn</td><td class="num">${n(total.criticalValueReports)}</td></tr>
-          <tr><td>Phiếu có lỗi mẫu (ít nhất một nhãn)</td><td class="num">${n(total.reportsWithSampleError)}</td></tr>
-          <tr><td>Phiếu có lỗi dữ liệu</td><td class="num">${n(total.reportsWithDataIssue)}</td></tr>
-        </tbody></table></div></section>
-      </div>
+      <h3 class="section-h">Tổng quan phân bố</h3><div class="grid-2">${panelChart}${statusChart}</div>
+      <div class="grid-2">${splitChart}${errorChart}</div>
+      <h3 class="section-h">Khối lượng phép đo theo chỉ số</h3>${analyteCharts}
+      <div class="grid-2">${qcChart}${issueChart}</div>
+      ${detailTables}
       <div class="notice"><b>Phân biệt “chỉ số xét nghiệm” và “feature mô hình”:</b> 23 mã GLU…LYM là danh mục phép đo trong bộ demo. File benchmark <span class="mono">features.jsonl</span> có một dòng trên mỗi phiếu và các cột đặc trưng được tính từ kết quả/lịch sử; số feature không phải số xét nghiệm của LIS. Xem định nghĩa, cấu trúc JSON/CSV và giới hạn trong <span class="mono">docs/DATA_DICTIONARY_VI.md</span>.</div>`;
   } catch (err) {
     v.innerHTML = `<div class="notice">Không tải được thống kê dữ liệu: ${esc(err.message)}. Hãy khởi động lại app rồi mở tab này.</div>`;
@@ -725,7 +757,7 @@ async function renderEval() {
   const disc = (k, label) => {
     const D = E.disciplines[k], types = Object.entries(D.perErrorType);
     return `<div class="card"><h3>${label}</h3><p class="muted small">Tập test: ${D.reports} phiếu. ${esc(E.endToEndNote)}</p>
-      <div class="tablewrap"><table class="results"><thead><tr><th>Chỉ số</th>${series.map(x => `<th class="num">${x.label}</th>`).join('')}</tr></thead><tbody>${key.map(([m, l, n]) => `<tr><td>${l}<div class="muted small">${n}</div></td>${series.map(x => `<td class="num">${cell(D[x.key][m])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+      <div class="compare-grid">${key.map(([m, l, note]) => `<article class="compare-card"><h4>${esc(l)}</h4><p>${esc(note)}</p>${series.map(s => { const r = D[s.key][m], width = Math.max(0, Math.min(100, r.value * 100)); return `<div class="compare-row"><span>${esc(s.label)}</span><div class="compare-track"><i style="width:${width}%;background:var(${s.color})"></i></div><b>${pct(r.value)} <small>${r.k}/${r.n}</small></b></div>`; }).join('')}</article>`).join('')}</div>
       <h4 class="sub-h">Ngưỡng chung vs ngưỡng cá nhân</h4><div class="tablewrap"><table class="results"><thead><tr><th>Cấu hình</th><th class="num">Tự duyệt</th><th class="num">Lỗi bị cho qua</th><th class="num">Báo động giả</th></tr></thead><tbody>
         ${D.variants.map(x => `<tr><td>${{ OFF: 'Ngưỡng chung', TIGHTEN: 'Cá nhân: siết', ADAPT: 'Cá nhân: siết + nới' }[x.personalMode]}${x.modelEnabled ? ' + mô hình' : ''}</td><td class="num">${pct(x.autoApproveRate.value)}</td><td class="num">${pct(x.missedSampleErrors.value)}</td><td class="num">${pct(x.holdCleanOther.value)}</td></tr>`).join('')}</tbody></table></div>
       <h4 class="sub-h">Tỷ lệ phát hiện theo loại lỗi</h4><p class="muted small">n là số phiếu mang loại lỗi đó (một phiếu có thể có nhiều lỗi).</p>
@@ -736,15 +768,17 @@ async function renderEval() {
   };
   const B = E.benchmark;
   const algoName = { logreg: 'Logistic regression', xgboost: 'XGBoost (CV)', xgb_teammate: 'XGBoost — cấu hình PR #2', lightgbm: 'LightGBM', gaussian: 'Gaussian đa biến', knn: 'KNN', ocsvm: 'One-class SVM' };
-  const brow = (name, r) => r ? `<tr><td>${name}</td><td class="num">${num(r.prAuc)}</td><td class="num">${pct(r.sensitivity?.value)}</td><td class="num">${r.addedCatchOfRuleMissed ? `${r.addedCatchOfRuleMissed.k}/${r.addedCatchOfRuleMissed.n}` : '—'}</td><td class="num">${r.extraFalseAlarmOnCleanRuleAuto ? pct(r.extraFalseAlarmOnCleanRuleAuto.value) : '—'}</td></tr>` : '';
+  const algoColors = { logreg: '#2563eb', xgboost: '#f97316', xgb_teammate: '#7c3aed', lightgbm: '#10b981', gaussian: '#db2777', knn: '#0891b2', ocsvm: '#64748b' };
+  const benchMetric = (value, color, label) => `<div class="bench-metric" aria-label="${esc(label)} ${pct(value)}"><b>${pct(value)}</b><span><i style="width:${Math.max(0, Math.min(100, (value ?? 0) * 100))}%;background:${color}"></i></span></div>`;
+  const brow = (key, name, r) => r ? `<tr><td><span class="algo-dot" style="--viz-accent:${algoColors[key] ?? '#64748b'}"></span>${name}</td><td>${benchMetric(r.prAuc, algoColors[key], 'PR-AUC')}</td><td>${benchMetric(r.sensitivity?.value, algoColors[key], 'Độ nhạy')}</td><td class="num">${r.addedCatchOfRuleMissed ? `${r.addedCatchOfRuleMissed.k}/${r.addedCatchOfRuleMissed.n}` : '—'}</td><td class="num">${r.extraFalseAlarmOnCleanRuleAuto ? pct(r.extraFalseAlarmOnCleanRuleAuto.value) : '—'}</td></tr>` : '';
   const bhead = '<thead><tr><th>Thuật toán</th><th class="num">PR-AUC</th><th class="num">Độ nhạy</th><th class="num">Bắt thêm (rule bỏ sót)</th><th class="num">Báo động giả thêm</th></tr></thead>';
   const bench = !B ? '' : `<h3 class="section-h">Benchmark ngoại tuyến (Python): so sánh thuật toán</h3>
     <div class="notice">${esc(B.disclaimer)} ${esc(B.data.note)} Mô hình đang nạp: ${loaded.length ? loaded.map(m => `<span class="mono small">${esc(m.key)}</span>`).join(', ') : '<b>không có — app đang chạy chỉ bằng rule</b>'}. Không triển khai: ${Object.entries(B.notDeployed).map(([k, t]) => `<span class="mono small">${esc(k)}</span> (${esc(t)})`).join('; ')}</div>
     <div class="grid-2">${Object.entries(B.detectors).map(([k, d]) => `<div class="card"><h3>${esc(d.name)}</h3><p class="muted small">Test: ${d.split.test.n} phiếu, ${d.split.test.positives} ca dương tính. Được chọn: <b>${esc(algoName[B.selection[k]?.chosen] ?? '—')}</b>${B.deployed[k] ? ' (đang dùng)' : ' (không triển khai)'}. <span class="muted">${esc(B.selection[k]?.reason ?? '')}</span></p>
-      <div class="tablewrap"><table class="results">${bhead}<tbody>${Object.entries(d.algorithms).map(([al, r]) => brow(algoName[al], r)).join('')}</tbody></table></div></div>`).join('')}</div>
+      <div class="tablewrap"><table class="results">${bhead}<tbody>${Object.entries(d.algorithms).map(([al, r]) => brow(al, algoName[al], r)).join('')}</tbody></table></div></div>`).join('')}</div>
     <h3 class="section-h">Phát hiện bất thường — người khám lần đầu (ngưỡng gắn cờ 5%)</h3>
     <div class="grid-3">${Object.entries(B.firstVisitAnomaly).map(([pn, d]) => `<div class="card"><h3>${esc(pn)}</h3><p class="muted small">${d.testFirstVisit} phiếu không có lịch sử ≤90 ngày, ${d.testPositives} ca nhiễm mẫu/lỗi phân tích.</p>
-      <div class="tablewrap"><table class="results">${bhead}<tbody>${Object.entries(d.models).map(([al, r]) => brow(algoName[al], r)).join('')}</tbody></table></div></div>`).join('')}</div>
+      <div class="tablewrap"><table class="results">${bhead}<tbody>${Object.entries(d.models).map(([al, r]) => brow(al, algoName[al], r)).join('')}</tbody></table></div></div>`).join('')}</div>
     ${fold('Chính sách người khám lần đầu có kết quả bất thường (đề xuất, chờ khoa)', `<p class="small">Mặc định <b>ALWAYS_REVIEW</b> (luôn chuyển người duyệt). <b>MODEL_FLAG_ONLY</b> chỉ chạy trong benchmark, không có trên giao diện.</p>
       <table class="results"><thead><tr><th>Chính sách</th><th class="num">Tự duyệt</th><th class="num">Lỗi bị cho qua</th></tr></thead><tbody>${Object.entries(B.firstVisitPolicy.policies).map(([nm, x]) => `<tr><td>${nm}</td><td class="num">${cell(x.autoApprove)}</td><td class="num">${cell(x.missedSampleErrors)}</td></tr>`).join('')}</tbody></table>
       <p class="muted small">MODEL_FLAG_ONLY thả thêm ${B.firstVisitPolicy.releasedByModelFlagOnly.n} phiếu, trong đó ${B.firstVisitPolicy.releasedByModelFlagOnly.withSampleError} phiếu có lỗi.</p>`)}`;
