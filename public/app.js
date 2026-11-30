@@ -53,7 +53,7 @@ const REASON_TXT = {
 const ACTION_LABEL = { SIGN: 'Ký', FLAG_REVIEW: 'Cần xem xét lại', REQUEST_RERUN: 'Yêu cầu chạy lại mẫu' };
 const SEND_TXT = { QUEUED: ['info', 'Trong hàng đợi ký'], SIGNING: ['info', 'Đang gửi ký'], SIGNED: ['auto', 'Đã ký (hệ thống bệnh viện xác nhận)'], FAILED: ['blocked', 'Ký lỗi'], SUPERSEDED: ['neutral', 'Bỏ — đã có phiên bản mới'], CANCELLED: ['neutral', 'Bác sĩ rút lệnh ký'] };
 const ERR_TXT = { wbit: 'Nhầm mẫu (WBIT)', analytical_single: 'Lỗi phân tích đơn chỉ số', edta: 'Nhiễm EDTA', saline: 'Lẫn NaCl 0,9%', d5w: 'Lẫn glucose 5%', hemolysis: 'Tan máu', delayed: 'Chậm xử lý mẫu', qc_window: 'Đo khi QC không đạt', plt_clump: 'Tiểu cầu kết cụm', clot: 'Cục đông', short_sample: 'Thiếu thể tích mẫu' };
-const TITLES = { worklist: 'Duyệt kết quả', try: 'Nhập thử kết quả', eval: 'Đánh giá mô hình', feedback: 'Phản hồi chuyên môn', audit: 'Nhật ký', rules: 'Rule & cấu hình' };
+const TITLES = { worklist: 'Duyệt kết quả', try: 'Nhập thử kết quả', data: 'Cấu trúc dữ liệu', eval: 'Đánh giá mô hình', feedback: 'Phản hồi chuyên môn', audit: 'Nhật ký', rules: 'Rule & cấu hình' };
 const PRIORITY = { CRITICAL: 0, HIGH: 1, NORMAL: 2, LOW: 3 };
 
 let meta, worklist = [], queue = null, notes = [], selected = null, current = null, tab = 'todo';
@@ -107,7 +107,7 @@ function showView(v) {
   document.querySelectorAll('.nav button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.view === v)));
   document.querySelectorAll('.view').forEach(s => s.hidden = s.id !== 'view-' + v);
   $('#pageTitle').textContent = TITLES[v];
-  ({ try: renderTry, eval: renderEval, feedback: renderFeedback, audit: renderAudit, rules: renderRules }[v])?.();
+  ({ try: renderTry, data: renderData, eval: renderEval, feedback: renderFeedback, audit: renderAudit, rules: renderRules }[v])?.();
 }
 
 async function refresh() {
@@ -633,6 +633,54 @@ function renderTry() {
         ${fold('Chi tiết các bước kiểm tra', allChecks(ev))}${fold('Mô hình phát hiện lỗi', modelsBlock(ev))}`;
     } catch (err) { toast(err.message, 'error'); }
   });
+}
+
+// ---------------- dataset structure and descriptive dashboard ----------------
+async function renderData() {
+  const v = $('#view-data');
+  try {
+    const d = await api('/api/data-summary');
+    const total = d.totals;
+    const splitName = { train: 'Huấn luyện', val: 'Validation', test: 'Test', scenario: 'Kịch bản demo' };
+    const statusName = { RESULTED: 'Có kết quả', PENDING: 'Đang chờ', FAILED: 'Máy báo lỗi', TRANSMISSION_ERROR: 'Lỗi truyền' };
+    const errorName = { ...ERR_TXT, wbit: 'Nhầm mẫu (WBIT)', short_sample: 'Thiếu thể tích', edta: 'Nhiễm EDTA', plt_clump: 'Kết cụm tiểu cầu', hemolysis: 'Tan máu', analytical_single: 'Lỗi phân tích đơn chỉ số', saline: 'Lẫn NaCl 0,9%', delayed: 'Chậm xử lý mẫu', d5w: 'Lẫn glucose 5%', qc_window: 'Đo trong khoảng QC không đạt', clot: 'Cục đông' };
+    const n = x => Number(x ?? 0).toLocaleString('vi-VN');
+    const share = (x, denominator) => denominator ? pct(x / denominator) : '—';
+    const cards = [
+      ['Người bệnh giả lập', total.subjects], ['Phiếu xét nghiệm', total.reports],
+      ['Dòng kết quả', total.results], ['Bản ghi QC', total.qcRecords]
+    ].map(([label, value]) => `<div class="stat"><span>${label}</span><strong>${n(value)}</strong></div>`).join('');
+    const panelRows = d.panels.map(p => `<tr><td><b>${esc(p.name)}</b><div class="muted small mono">${esc(p.code)} · ${p.discipline === 'CHEM' ? 'Hóa sinh' : 'Huyết học'}</div></td><td class="num">${n(p.reports)}</td><td class="num">${n(p.resultRows)}</td><td class="num">${p.tests.length}</td><td>${esc(p.specimen)}</td><td class="small">${p.tests.map(t => `<span class="mono">${esc(t)}</span>`).join(', ')}</td></tr>`).join('');
+    const analyteRows = d.analytes.map(a => `<tr><td class="mono">${esc(a.code)}</td><td>${esc(a.name)}${a.derived ? ' <span class="tag">chỉ số tính</span>' : ''}</td><td>${a.discipline === 'CHEM' ? 'Hóa sinh' : 'Huyết học'}</td><td>${esc(a.unit ?? '—')}</td><td>${esc(a.instrument ?? '—')}</td><td>${a.reference ? `Nam ${esc(a.reference.M?.[0] ?? '—')}–${esc(a.reference.M?.[1] ?? '—')} · Nữ ${esc(a.reference.F?.[0] ?? '—')}–${esc(a.reference.F?.[1] ?? '—')}` : '—'}</td><td class="num">${n(a.rows)}</td><td class="num">${n(a.resulted)} <span class="muted">(${share(a.resulted, a.rows)})</span></td></tr>`).join('');
+    const rowTable = (obj, label, totalRows) => Object.entries(obj).map(([key, value]) => `<tr><td>${esc(label(key))}</td><td class="num">${n(value)}</td><td class="num">${share(value, totalRows)}</td></tr>`).join('');
+    v.innerHTML = `
+      <div class="notice"><b>${esc(d.disclaimer)}</b><br>Thống kê từ bộ demo cục bộ, seed ${esc(d.seed)}; ngày dữ liệu ${esc(d.today)}. Đây là dữ liệu tổng hợp, không phải dữ liệu LIS hay người bệnh thật. <span class="muted">Tạo lúc ${esc(d.generatedAt ?? '—')}.</span></div>
+      <div class="stats static">${cards}</div>
+      <div class="row-end"><a class="btn" href="/api/data/results-long.csv" download>Tải CSV kết quả dạng dài</a><span class="muted small">Tài liệu chi tiết: <span class="mono">docs/DATA_DICTIONARY_VI.md</span></span></div>
+      <h3 class="section-h">Quy mô theo nhóm phiếu</h3>
+      <p class="muted small">Mỗi phiếu chứa một panel; số dòng kết quả bằng tổng các phép đo ghi trong phiếu đó.</p>
+      <div class="tablewrap"><table class="results"><thead><tr><th>Panel</th><th class="num">Số phiếu</th><th class="num">Dòng kết quả</th><th class="num">Chỉ số/panel</th><th>Mẫu</th><th>Các chỉ số trong panel</th></tr></thead><tbody>${panelRows}</tbody></table></div>
+      <h3 class="section-h">Danh mục 23 chỉ số xét nghiệm</h3>
+      <p class="muted small">Khoảng tham chiếu trong catalog chỉ để mô phỏng; chưa được khoa phê duyệt. “Số dòng” tính cả kết quả thiếu/lỗi truyền; “có kết quả” chỉ tính trạng thái RESULTED.</p>
+      <div class="tablewrap"><table class="results"><thead><tr><th>Mã</th><th>Chỉ số</th><th>Nhóm</th><th>Đơn vị</th><th>Máy mô phỏng</th><th>Khoảng tham chiếu minh họa</th><th class="num">Số dòng</th><th class="num">Có kết quả</th></tr></thead><tbody>${analyteRows}</tbody></table></div>
+      <div class="grid-2">
+        <section><h3 class="section-h">Tập dữ liệu theo mục đích</h3><div class="tablewrap"><table class="results"><thead><tr><th>Tập</th><th class="num">Số phiếu</th><th class="num">Tỷ trọng</th></tr></thead><tbody>${rowTable(d.reportSplits, k => splitName[k] ?? k, total.reports)}</tbody></table></div><p class="muted small">Train/validation/test chia theo người bệnh; “Kịch bản demo” là ca dựng sẵn, không dùng để đánh giá mô hình.</p></section>
+        <section><h3 class="section-h">Trạng thái dòng kết quả</h3><div class="tablewrap"><table class="results"><thead><tr><th>Trạng thái</th><th class="num">Số dòng</th><th class="num">Tỷ trọng</th></tr></thead><tbody>${rowTable(d.resultStatuses, k => statusName[k] ?? k, total.results)}</tbody></table></div></section>
+      </div>
+      <div class="grid-2">
+        <section><h3 class="section-h">Nhãn lỗi mẫu</h3><div class="tablewrap"><table class="results"><thead><tr><th>Loại lỗi</th><th class="num">Số phiếu gắn nhãn</th></tr></thead><tbody>${Object.entries(d.sampleErrors).sort((a,b) => b[1]-a[1]).map(([k,x]) => `<tr><td>${esc(errorName[k] ?? k)}</td><td class="num">${n(x)}</td></tr>`).join('') || '<tr><td colspan="2">Không có lỗi được gắn nhãn</td></tr>'}</tbody></table></div><p class="muted small">Một phiếu có thể có nhiều nhãn lỗi; các dòng không nhất thiết cộng thành tổng số phiếu lỗi.</p></section>
+        <section><h3 class="section-h">Chất lượng dữ liệu và QC</h3><div class="tablewrap"><table class="results"><thead><tr><th>Thống kê</th><th class="num">Số bản ghi</th></tr></thead><tbody>
+          ${Object.entries(d.dataIssues).map(([k,x]) => `<tr><td>Lỗi dữ liệu: ${esc(k)}</td><td class="num">${n(x)}</td></tr>`).join('')}
+          ${Object.entries(d.qcStatuses).map(([k,x]) => `<tr><td>QC ${k === 'PASS' ? 'đạt' : k === 'FAIL' ? 'không đạt' : esc(k)}</td><td class="num">${n(x)}</td></tr>`).join('')}
+          <tr><td>Phiếu có giá trị tới hạn</td><td class="num">${n(total.criticalValueReports)}</td></tr>
+          <tr><td>Phiếu có lỗi mẫu (ít nhất một nhãn)</td><td class="num">${n(total.reportsWithSampleError)}</td></tr>
+          <tr><td>Phiếu có lỗi dữ liệu</td><td class="num">${n(total.reportsWithDataIssue)}</td></tr>
+        </tbody></table></div></section>
+      </div>
+      <div class="notice"><b>Phân biệt “chỉ số xét nghiệm” và “feature mô hình”:</b> 23 mã GLU…LYM là danh mục phép đo trong bộ demo. File benchmark <span class="mono">features.jsonl</span> có một dòng trên mỗi phiếu và các cột đặc trưng được tính từ kết quả/lịch sử; số feature không phải số xét nghiệm của LIS. Xem định nghĩa, cấu trúc JSON/CSV và giới hạn trong <span class="mono">docs/DATA_DICTIONARY_VI.md</span>.</div>`;
+  } catch (err) {
+    v.innerHTML = `<div class="notice">Không tải được thống kê dữ liệu: ${esc(err.message)}. Hãy khởi động lại app rồi mở tab này.</div>`;
+  }
 }
 
 // ---------------- evaluation ----------------

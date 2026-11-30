@@ -35,6 +35,53 @@ const modelSummary = m => ({ key: m.key, kind: m.kind, name: m.name, version: m.
   status: m.status, scope: m.scope, scopeNote: m.scopeNote, panel: m.panel, keyTests: m.keyTests, targets: m.targets,
   thresholdSelection: m.thresholdSelection, trainedOn: m.trainedOn, benchmarkTest: m.benchmarkTest, disclaimer: m.disclaimer });
 
+function summarizeDataset(ds, catalog) {
+  const reports = ds.reports ?? [];
+  const results = reports.flatMap(r => r.results ?? []);
+  const countBy = (items, key) => Object.fromEntries([...new Set(items.map(key).filter(v => v != null))]
+    .sort((a, b) => String(a).localeCompare(String(b), 'vi')).map(value => [value, items.filter(x => key(x) === value).length]));
+  const byTest = new Map();
+  for (const r of reports) for (const result of r.results ?? []) {
+    const row = byTest.get(result.test) ?? { rows: 0, resulted: 0 };
+    row.rows++;
+    if (result.status === 'RESULTED') row.resulted++;
+    byTest.set(result.test, row);
+  }
+  const panelCounts = countBy(reports, r => r.panel);
+  const panels = Object.entries(catalog.panels).map(([code, panel]) => ({
+    code, name: panel.name, discipline: panel.discipline, specimen: panel.specimen, tests: panel.tests,
+    reports: panelCounts[code] ?? 0,
+    resultRows: reports.filter(report => report.panel === code)
+      .reduce((sum, report) => sum + (report.results?.length ?? 0), 0)
+  }));
+  const analytes = Object.entries(catalog.analytes).map(([code, item]) => ({
+    code, name: item.name, discipline: item.discipline, unit: item.unit, instrument: item.instrument,
+    reference: item.ref, derived: item.dist === 'derived',
+    rows: byTest.get(code)?.rows ?? 0, resulted: byTest.get(code)?.resulted ?? 0,
+    panels: Object.entries(catalog.panels).filter(([, panel]) => panel.tests.includes(code)).map(([panelCode]) => panelCode)
+  }));
+  const sampleErrors = {};
+  for (const r of reports) for (const error of r.truth?.errors ?? []) sampleErrors[error] = (sampleErrors[error] ?? 0) + 1;
+  return {
+    generatedAt: ds.meta?.generatedAt ?? null,
+    seed: ds.meta?.seed ?? null,
+    today: ds.meta?.today ?? null,
+    disclaimer: ds.meta?.disclaimer ?? 'Dữ liệu giả lập.',
+    totals: { subjects: ds.subjects?.length ?? 0, reports: reports.length, results: results.length,
+      qcRecords: ds.qcLog?.length ?? 0, analytes: analytes.length, panels: panels.length,
+      reportsWithSampleError: reports.filter(r => (r.truth?.errors ?? []).length > 0).length,
+      reportsWithDataIssue: reports.filter(r => !!r.truth?.dataIssue).length,
+      criticalValueReports: reports.filter(r => !!r.truth?.criticalValue).length },
+    panels,
+    analytes,
+    reportSplits: countBy(reports, r => r.split),
+    resultStatuses: countBy(results, r => r.status),
+    sampleErrors,
+    dataIssues: countBy(reports.filter(r => r.truth?.dataIssue), r => r.truth.dataIssue),
+    qcStatuses: countBy(ds.qcLog ?? [], q => q.status)
+  };
+}
+
 function httpError(code, msg) { const e = new Error(msg); e.status = code; return e; }
 
 export function createApp({ runtimeFile = root + 'data/runtime/state.json', signDelayMs = [10000, 15000], signFailRate = 0.1, random = Math.random } = {}) {
@@ -45,6 +92,7 @@ export function createApp({ runtimeFile = root + 'data/runtime/state.json', sign
   // The report is only valid for the exact models/rules/catalog it was computed with.
   const evaluationStale = !!evaluationReport && evaluationReport.fingerprint !== stackFingerprint(models, rulesets, catalog);
   const ds = read('data/synthetic/dataset.json');
+  const datasetSummary = summarizeDataset(ds, catalog);
   const today = ds.meta.today;
   const baseReports = new Map(ds.reports.map(r => [r.reportId, r]));
   const index = buildHistoryIndex(ds.reports);
@@ -484,6 +532,12 @@ export function createApp({ runtimeFile = root + 'data/runtime/state.json', sign
         }
         if (req.method === 'GET' && p === '/api/rules') return json(res, 200, { rulesets, catalog });
         if (req.method === 'GET' && p === '/api/evaluation') return json(res, 200, { evaluation: evaluationReport, stale: evaluationStale, models: Object.values(models).map(modelSummary) });
+        if (req.method === 'GET' && p === '/api/data-summary') return json(res, 200, datasetSummary);
+        if (req.method === 'GET' && p === '/api/data/results-long.csv') {
+          const csv = await readFile(root + 'data/synthetic/results_long.csv');
+          res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="results_long.csv"', 'X-Content-Type-Options': 'nosniff' });
+          return res.end(csv);
+        }
         throw httpError(404, 'Không có API này');
       }
       if (!['GET', 'HEAD'].includes(req.method)) throw httpError(405, 'Method not allowed');
