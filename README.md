@@ -76,6 +76,8 @@ Lưu ý trên Windows của máy phát triển:
 
 ## Cấu trúc
 
+Giải thích schema dữ liệu giả lập, 23 chỉ số xét nghiệm, từng feature đầu vào ML, bảng `results_long.csv` và thống kê hiện tại: [Từ điển dữ liệu và danh mục chỉ số xét nghiệm](docs/DATA_DICTIONARY_VI.md). Khi chạy web, tab **Dữ liệu** hiển thị dashboard thống kê bộ demo và cho tải CSV dạng dài.
+
 ```
 config/analytes.json        danh mục 23 chỉ số (đơn vị SI, tham chiếu, giới hạn tự duyệt, tới hạn, AMR, RCV, CVi/CVg) — minh họa
 config/rules.chem.json      bộ rule hóa sinh (cobas c303/ISE mô phỏng) — có mã, bước, hành động, lý do, phiên bản
